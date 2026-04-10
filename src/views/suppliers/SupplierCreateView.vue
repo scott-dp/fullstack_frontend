@@ -91,7 +91,7 @@ async function submit() {
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">{{ t('Email') }}</label>
-            <input v-model="email" class="form-input" type="email" maxlength="255" :placeholder="t('contact@supplier.com')" />
+            <input v-model="email" class="form-input" type="email" maxlength="255" placeholder="contact@supplier.com" />
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('Phone') }}</label>
