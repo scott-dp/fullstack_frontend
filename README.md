@@ -123,6 +123,116 @@ The deployed app can be found at https://idatt2105-20.idi.ntnu.no/
 3. The runner calls `/home/student/deployment/deploy.sh`.
 4. On the VM, the frontend is built and deployed as static files served by Nginx.
 
+Here is the deploy.sh script:
+```bash
+#!/bin/bash
+set -e
+
+LOCKFILE="/tmp/production-deploy.lock"
+DEPLOY_DIR="/home/student/deployment"
+ENV_FILE="$DEPLOY_DIR/.env"
+NGINX_DIR="$DEPLOY_DIR/nginx"
+HTTP_TEMPLATE="$NGINX_DIR/default-http.conf.template"
+HTTPS_TEMPLATE="$NGINX_DIR/default-https.conf.template"
+ACTIVE_CONF="$NGINX_DIR/default.conf"
+
+exec 9>"$LOCKFILE"
+echo "Waiting for deployment lock..."
+flock 9
+echo "Lock acquired."
+
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+
+: "${CHECKMATE_DOMAIN:?CHECKMATE_DOMAIN must be set in $ENV_FILE}"
+
+mkdir -p "$DEPLOY_DIR/certbot/www" "$DEPLOY_DIR/certbot/conf"
+
+if [ -f "$DEPLOY_DIR/certbot/conf/live/$CHECKMATE_DOMAIN/fullchain.pem" ] && \
+   [ -f "$DEPLOY_DIR/certbot/conf/live/$CHECKMATE_DOMAIN/privkey.pem" ]; then
+  echo "Using HTTPS Nginx config for $CHECKMATE_DOMAIN..."
+  sed "s/__CHECKMATE_DOMAIN__/$CHECKMATE_DOMAIN/g" "$HTTPS_TEMPLATE" > "$ACTIVE_CONF"
+else
+  echo "TLS certificate not found for $CHECKMATE_DOMAIN. Using HTTP-only Nginx config."
+  sed "s/__CHECKMATE_DOMAIN__/$CHECKMATE_DOMAIN/g" "$HTTP_TEMPLATE" > "$ACTIVE_CONF"
+fi
+
+echo "Updating backend..."
+cd ~/deployment/fullstack_backend
+git fetch origin
+git reset --hard origin/master
+
+echo "Updating frontend..."
+cd ~/deployment/fullstack_frontend
+git fetch origin
+git reset --hard origin/master
+
+echo "Rebuilding and restarting..."
+cd "$DEPLOY_DIR"
+docker-compose down || true
+docker-compose up -d --build
+
+echo "Deployment complete."
+```
+Here is the docker compose script
+```yml
+services:
+  db:
+    image: mysql:8
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: REDACTED
+      MYSQL_DATABASE: REDACTED
+      MYSQL_USER: REDACTED
+      MYSQL_PASSWORD: REDACTED
+    volumes:
+      - db_data:/var/lib/mysql
+
+  backend:
+    build: ./fullstack_backend
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/myapp?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: REDACTED
+      SPRING_DATASOURCE_PASSWORD: REDACTED
+      KRISEFIKSER_EMAIL_PASSWORD: REDACTED
+      JWT_SECRET: REDACTED
+      APP_FRONTEND_URL: https://${CHECKMATE_DOMAIN}
+      APP_COOKIE_SECURE: "true"
+      SPRING_PROFILES_ACTIVE: prod
+
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt:ro
+    ports:
+      - "80:80"
+      - "443:443"
+
+  certbot:
+    image: certbot/certbot:latest
+    profiles:
+      - certbot
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt
+
+volumes:
+  db_data:
+```
+
 ### CI
 
 Pull requests trigger [.github/workflows/ci.yml](C:\Users\scott\Documents\data\6.semester\fullstack\frivillig\frontend\fullstack\.github\workflows\ci.yml), which:
